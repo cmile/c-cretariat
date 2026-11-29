@@ -12,7 +12,7 @@ Das Modell entsteht vollständig aus `regal_heavy.py` im Projektordner. Nie die 
 1. Maße und Aufbau in `regal_heavy.py` ändern (Konstanten oben, Aufrufe in `main()`).
 2. Neu erzeugen und rendern (ca. 12 s, Cycles auf CPU):
    ```
-   cd /home/smile/Projects/c-cretariat && blender --background --python regal_heavy.py 2>&1 | grep -E "Error|Traceback|Saved|line "
+   cd /home/smile/Projects/c-cretariat && blender --background --python regal_heavy.py 2>&1 | grep -E "Error|Traceback|Saved|line |STUECK|  .*von"
    ```
 3. `regal_heavy.png` mit Read ansehen und prüfen, ob die Änderung so aussieht wie gewollt. Bei Geometrie, die im Schrägbild verdeckt ist (Ecken, Gehrungen), zusätzlich eine orthografische Draufsicht in den Scratchpad rendern.
 4. Dem Nutzer sagen, dass ein offenes Blender-Fenster den alten Stand zeigt und mit `File > Revert` neu lädt.
@@ -48,7 +48,9 @@ Geschätzt (nachmessen lassen, wenn es darauf ankommt): Lattenbreite 85 mm und -
 - `board(...)`: Quader mit Faserrichtung entlang der lokalen X-Achse; `along="Y"`/`"Z"` dreht ihn. Das Holzmaterial hängt an Objektkoordinaten, deshalb Bretter drehen statt Maße vertauschen.
 - `build_regal(name, n_bays, x0, w, mat, parent, post_h, extra_tops)`: gerade Regale mit beliebig vielen Feldern gleicher Breite. `post_h` setzt Lattenhöhen je Latte (`"L"`, `"M1"`, …, `"R"`), `extra_tops` zusätzliche Boden-Oberkanten je Feldindex.
 - `build_corner_shelf(...)` und `prism(...)`: Eckboden aus Grundriss-Polygonen in (u, v): u ab dem geraden Ende, v ab der kurzen Kante. `mirror=True` erzeugt die spiegelbildliche Form für den zweiten Schenkel.
-- `build_corner_regal(name, x0, mat, parent)`: Eckteil aus zwei Schenkeln (A entlang der Rückwand, B von der Ecke nach vorn) plus ein gerades Feld rechts. Lage und Höhe jeder Latte stehen dort einzeln.
+- `build_straight_shelf(...)`: gerader Boden in beliebiger Richtung (für Felder, die nicht entlang x laufen).
+- `build_corner_regal(name, x0, mat, parent)`: Eckregal mit Ecke links hinten, Schenkel A entlang der Rückwand nach rechts, Schenkel B nach vorn. Die Aufteilung steht oben im Skript: `CORNER_TOPS` (Ebenen der Eckböden), `LEG_A_BAYS` und `LEG_B_BAYS` (je Feld die Boden-Oberkanten und die Lattenhöhe am Feldende), Höhenraster `LV`.
+- `STOCK` hält den vorhandenen Bestand des Nutzers (Stand 2026-11-29: 10 Latten 1740, 6 Latten 1100, 10 Böden 1200 mm, je 3 linke und rechte Eckböden, keine 800er Böden). Jeder Lauf gibt eine Stückliste aus und bricht ab, wenn mehr verbaut wird als vorhanden. Nach jeder Änderung die Stückliste in der Antwort nennen.
 - Jedes Regal ist eine eigene Collection mit Unter-Collections je Boden, für Seitenteile und für Schrauben.
 
 Bei Änderungen an der Zahl der Felder oder Böden die Schrauben mitziehen: Eine geteilte Mittellatte bekommt je Boden nur eine Schraube pro Seite, und nur dort, wo auf dieser Seite ein Boden anschließt.

@@ -1,13 +1,12 @@
-"""Regalux "Heavy" Holzregal aus Seitenteil-Latten 18 x 90 mm (110 cm) und Regalböden 80 x 46,2 cm.
+"""Regalux "Heavy" Eckregal aus dem vorhandenen Bestand (siehe STOCK).
 
-Einzelregal: 4 Latten + 4 Böden. Doppelregal: 6 Latten + 8 Böden, die mittleren Latten
-vorn und hinten werden von den Böden beider Felder geteilt.
+Seitenteile sind flache Latten 18 x 90 mm (1740 und 1100 mm), Böden 1200 x 462 mm,
+Eckböden 825 x 462 mm mit 45°-Gehrung.
 
 Aufruf:  blender --background --python regal_heavy.py
-Erzeugt regal_heavy.blend und regal_heavy.png neben diesem Skript.
+Erzeugt regal_heavy.blend und regal_heavy.png neben diesem Skript und gibt die Stückliste aus.
 
-Gesichert (Händlerangaben): Boden 800 x 462 mm, Seitenteilhöhe 1100 mm, Nadelholz unbehandelt.
-Geschätzt (bitte am echten Teil nachmessen und hier anpassen): alles unter "ANNAHMEN".
+Geschätzte Maße stehen unter "ANNAHMEN", die Aufteilung der Felder unter "Aufteilung".
 """
 import math
 import os
@@ -37,22 +36,32 @@ SLAT_W = 85 * MM        # Breite einer Latte
 SLAT_T = 18 * MM        # Stärke einer Latte
 BOTTOM_TOP = 100 * MM   # Oberkante des untersten Bodens
 SCREW_R = 4 * MM        # Radius des Schraubenkopfs
+STRIPE_W = 50 * MM      # Breite eines Warnstreifens auf den Seitenteilen
 # Oberkanten der Böden; der oberste schließt bündig mit den Latten ab
 SHELF_TOPS = [BOTTOM_TOP + i * (H - BOTTOM_TOP) / (N_SHELVES - 1) for i in range(N_SHELVES)]
 TOTAL_D = D + 2 * POST_T  # Außentiefe inkl. Seitenteile
-REGAL_GAP = 500 * MM      # Abstand zwischen Einzel- und Doppelregal in der Szene
-DOUBLE_X0 = W + REGAL_GAP
-W_DOUBLE = 1200 * MM      # Bodenlänge im Doppelregal (Nutzervorgabe, kein Katalogmaß geprüft)
-H_TALL = 1740 * MM        # längere Seitenteil-Variante (Nutzervorgabe)
-# Doppelregal: linkes Ende und Mitte hoch, rechtes Ende bleibt bei H
-DOUBLE_POST_H = {"L": H_TALL, "M1": H_TALL, "R": H}
-# Zusätzliche Böden (Oberkanten) je Feld im Doppelregal: links zwei weitere,
-# der oberste bündig mit den hohen Latten, der andere mittig darunter
-DOUBLE_EXTRA_TOPS = {0: [(H + H_TALL) / 2, H_TALL]}
+W_DOUBLE = 1200 * MM      # Länge der breiten Böden (Nutzerangabe)
+H_TALL = 1740 * MM        # lange Seitenteile (Nutzerangabe)
+
+# --- Bestand (Nutzerangabe) ---
+STOCK = {"Seitenteil 1740": 10, "Seitenteil 1100": 6, "Boden breit": 10, "Eckboden links": 3, "Eckboden rechts": 3}
+
+# --- Aufteilung (Vorschlag, frei änderbar) ---
+# Gemeinsames Höhenraster für die Oberkanten der Böden
+DESK = 720 * MM           # durchgehende Arbeitsebene (Schreibtischhöhe, Nutzerwunsch)
+LV = [100 * MM, 510 * MM, DESK, 1330 * MM, H_TALL]
+# Eckböden: unten, Arbeitsebene, bündig mit den kurzen Ecklatten
+CORNER_TOPS = [LV[0], DESK, H]
+# Je Feld: (Oberkanten der Böden, Höhe der Latten am vom Eck abgewandten Feldende)
+LEG_A_FIRST_POST_H = H_TALL
+LEG_A_BAYS = [([LV[0], LV[2], LV[4]], H_TALL),
+              ([LV[0], LV[1], LV[2], LV[4]], H_TALL)]
+CORNER_POST_H = H         # die zwei um 45° gedrehten Latten an der Ecke
+LEG_B_FIRST_POST_H = H_TALL
+LEG_B_BAYS = [([LV[0], LV[2], LV[4]], H_TALL)]
 # Eckboden (Händlermaß 46,2 x 82,5 cm): Trapez mit 45°-Gehrung, lange Kante außen
 CORNER_L = 825 * MM       # lange Kante
 MITER_W = 35 * MM         # Breite der Leiste unter der Gehrung (aus dem Produktfoto geschätzt)
-SCENE_W = DOUBLE_X0 + CORNER_L + W_DOUBLE
 
 
 def reset_scene():
@@ -82,6 +91,57 @@ def wood_material():
     nt.links.new(noise.outputs["Fac"], ramp.inputs["Fac"])
     nt.links.new(ramp.outputs["Color"], bsdf.inputs["Base Color"])
     mat.diffuse_color = (0.80, 0.62, 0.38, 1)
+    return mat
+
+
+def black_material():
+    """Schwarz gestrichene Böden."""
+    mat = bpy.data.materials.new("Boden_schwarz")
+    mat.use_nodes = True
+    bsdf = mat.node_tree.nodes["Principled BSDF"]
+    bsdf.inputs["Base Color"].default_value = (0.015, 0.015, 0.015, 1)
+    bsdf.inputs["Roughness"].default_value = 0.55
+    mat.diffuse_color = (0.02, 0.02, 0.02, 1)
+    return mat
+
+
+def stripe_material():
+    """Seitenteile: schräge gelb-schwarze Warnstreifen (45°, Streifenbreite STRIPE_W).
+
+    Die Latten haben ihre Länge entlang der lokalen X-Achse; x + y + z ergibt auf jeder
+    Fläche ein 45°-Muster, egal ob die breite Seite in lokal Y oder Z liegt.
+    """
+    mat = bpy.data.materials.new("Warnstreifen")
+    mat.use_nodes = True
+    nt = mat.node_tree
+    bsdf = nt.nodes["Principled BSDF"]
+    bsdf.inputs["Roughness"].default_value = 0.5
+    coord = nt.nodes.new("ShaderNodeTexCoord")
+    sep = nt.nodes.new("ShaderNodeSeparateXYZ")
+    nt.links.new(coord.outputs["Object"], sep.inputs["Vector"])
+
+    def math_node(op, a, b=None):
+        n = nt.nodes.new("ShaderNodeMath")
+        n.operation = op
+        for i, v in enumerate((a, b)):
+            if v is None:
+                continue
+            if isinstance(v, (int, float)):
+                n.inputs[i].default_value = v
+            else:
+                nt.links.new(v, n.inputs[i])
+        return n.outputs[0]
+
+    total = math_node("ADD", math_node("ADD", sep.outputs["X"], sep.outputs["Y"]), sep.outputs["Z"])
+    period = 2 * STRIPE_W * math.sqrt(2)
+    mask = math_node("GREATER_THAN", math_node("FRACT", math_node("MULTIPLY", total, 1 / period)), 0.5)
+    mix = nt.nodes.new("ShaderNodeMix")
+    mix.data_type = "RGBA"
+    mix.inputs["A"].default_value = (0.015, 0.015, 0.015, 1)
+    mix.inputs["B"].default_value = (1.0, 0.72, 0.0, 1)
+    nt.links.new(mask, mix.inputs["Factor"])
+    nt.links.new(mix.outputs["Result"], bsdf.inputs["Base Color"])
+    mat.diffuse_color = (1.0, 0.72, 0.0, 1)
     return mat
 
 
@@ -270,71 +330,114 @@ def add_screw(name, loc, axis, coll):
     coll.objects.link(ob)
 
 
-def build_corner_regal(name, x0, mat, parent):
-    """Eckregal: hoher Eckteil aus zwei Eckboden-Schenkeln, rechts daran ein niedriges Feld.
+def build_straight_shelf(pre, w, top_z, loc_xy, rot_z, mat, coll):
+    """Gerader Boden in beliebiger Richtung: u = Länge, v = Tiefe. Gibt die Höhe der Querholzmitte zurück."""
+    gap = (D - N_SLATS * SLAT_W) / (N_SLATS - 1)
+    for i in range(N_SLATS):
+        v0 = i * (SLAT_W + gap)
+        prism(f"{pre}_Latte_{i + 1}", [(0, v0), (w, v0), (w, v0 + SLAT_W), (0, v0 + SLAT_W)],
+              top_z - SLAT_T, top_z, False, loc_xy, rot_z, mat, coll)
+    z1 = top_z - SLAT_T
+    z0 = z1 - CROSS_H
+    for tag, u0 in (("1", 0), ("2", w - CROSS_W)):
+        prism(f"{pre}_Querholz_{tag}", [(u0, 0), (u0 + CROSS_W, 0), (u0 + CROSS_W, D), (u0, D)],
+              z0, z1, False, loc_xy, rot_z, mat, coll)
+    return (z0 + z1) / 2
 
-    Schenkel A läuft entlang der Rückwand (x0 .. x0 + CORNER_L), gerades Ende rechts an der
-    Mittellatte. Schenkel B läuft von der Ecke nach vorn (y von D bis D - CORNER_L).
-    Rechts von der Mittellatte folgt ein normales Feld mit W_DOUBLE breiten Böden.
+
+def build_corner_regal(name, x0, mat, post_mat, parent):
+    """Eckregal aus dem vorhandenen Bestand (siehe STOCK).
+
+    Ecke links hinten aus je einem linken und rechten Eckboden pro Ebene. Schenkel A läuft
+    entlang der Rückwand nach rechts, Schenkel B von der Ecke nach vorn. An die geraden Enden
+    der Eckböden schließen Felder mit breiten Böden an (LEG_A_BAYS, LEG_B_BAYS).
+    mat ist das Material der Böden, post_mat das der Seitenteile. Gibt die Stückliste zurück.
     """
     root = new_collection(name, parent)
     posts = new_collection(f"{name}_Seitenteile", root)
     screws = new_collection(f"{name}_Schrauben", root)
-    tall_tops = SHELF_TOPS + [(H + H_TALL) / 2, H_TALL]
-    xm = x0 + CORNER_L            # Stoß an der Mittellatte
-    xr = xm + W_DOUBLE            # rechtes Ende
-    yb = D - CORNER_L             # vorderes (gerades) Ende von Schenkel B
-
-    tall_zs = []
-    for i, top in enumerate(tall_tops):
-        ca = new_collection(f"{name}_SchenkelA_Boden{i + 1}", root)
-        tall_zs.append(build_corner_shelf(f"{name}_A_B{i + 1}", top, True, (xm, 0), math.pi, mat, ca))
-        cb = new_collection(f"{name}_SchenkelB_Boden{i + 1}", root)
-        build_corner_shelf(f"{name}_B_B{i + 1}", top, False, (x0 + D, yb), math.pi / 2, mat, cb)
-    low_zs = [build_shelf(1, i, xm, W_DOUBLE, top, mat, root) for i, top in enumerate(SHELF_TOPS)]
-
+    used = {"Seitenteil 1740": 0, "Seitenteil 1100": 0, "Boden breit": 0, "Eckboden links": 0, "Eckboden rechts": 0}
+    xm = x0 + CORNER_L            # Stoß Eckboden / erstes Feld in Schenkel A
+    yb = D - CORNER_L             # Stoß Eckboden / erstes Feld in Schenkel B
     q = POST_W / 4
 
+    def count_post(h):
+        used["Seitenteil 1740" if h == H_TALL else "Seitenteil 1100"] += 1
+
     def post_y(tag, x, back, h, screw_sets):
-        """Latte vor der Vorder- (back=False) oder Rückseite, Breite in x. screw_sets: [(dx, zs)]."""
+        """Latte vor der Vorder- (back=False) oder Rückseite von Schenkel A, Breite in x. screw_sets: [(dx, zs)]."""
         y = D + POST_T / 2 if back else -POST_T / 2
-        board(f"{name}_Seitenteil_{tag}", h, POST_T, POST_W, (x, y, h / 2), mat, posts, along="Z")
+        board(f"{name}_Seitenteil_{tag}", h, POST_T, POST_W, (x, y, h / 2), post_mat, posts, along="Z")
+        count_post(h)
         ys = y + POST_T / 2 if back else y - POST_T / 2
         for k, (dx, zs) in enumerate(screw_sets):
             for bi, z in enumerate(zs):
                 add_screw(f"{name}_Schraube_{tag}_B{bi + 1}_{k + 1}", (x + dx, ys, z), "Y", screws)
 
-    def post_x(tag, y, x_face, outward, h, zs):
-        """Latte an einer Längsseite von Schenkel B, Breite in y. outward = -1 (links) oder +1 (rechts)."""
-        x = x_face + outward * POST_T / 2
-        board(f"{name}_Seitenteil_{tag}", h, POST_W, POST_T, (x, y, h / 2), mat, posts, along="Z")
-        for k, dy in enumerate((-q, q)):
+    def post_x(tag, y, inner, h, screw_sets):
+        """Latte an der Außen- (inner=False) oder Innenseite von Schenkel B, Breite in y. screw_sets: [(dy, zs)]."""
+        x = x0 + D + POST_T / 2 if inner else x0 - POST_T / 2
+        board(f"{name}_Seitenteil_{tag}", h, POST_W, POST_T, (x, y, h / 2), post_mat, posts, along="Z")
+        count_post(h)
+        xs = x + POST_T / 2 if inner else x - POST_T / 2
+        for k, (dy, zs) in enumerate(screw_sets):
             for bi, z in enumerate(zs):
-                add_screw(f"{name}_Schraube_{tag}_B{bi + 1}_{k + 1}", (x + outward * POST_T / 2, y + dy, z), "X", screws)
+                add_screw(f"{name}_Schraube_{tag}_B{bi + 1}_{k + 1}", (xs, y + dy, z), "X", screws)
 
-    both = lambda zs: [(-q, zs), (q, zs)]
-    for back, pos in ((False, "vorn"), (True, "hinten")):
-        post_y(f"R_{pos}", xr - POST_W / 2, back, H, both(low_zs))
-        post_y(f"M_{pos}", xm, back, H_TALL, [(-q, tall_zs), (q, low_zs)])
-    # Ecke: zwei um 45° gedrehte Latten an den Enden der Gehrung (innen und außen),
-    # verschraubt in die Stirnenden der beiden Gehrungsleisten
+    # --- Ecke ---
+    corner_zs = []
+    for i, top in enumerate(CORNER_TOPS):
+        ca = new_collection(f"{name}_Ecke_A_Boden{i + 1}", root)
+        corner_zs.append(build_corner_shelf(f"{name}_EckeA_B{i + 1}", top, True, (xm, 0), math.pi, mat, ca))
+        cb = new_collection(f"{name}_Ecke_B_Boden{i + 1}", root)
+        build_corner_shelf(f"{name}_EckeB_B{i + 1}", top, False, (x0 + D, yb), math.pi / 2, mat, cb)
+        used["Eckboden links"] += 1
+        used["Eckboden rechts"] += 1
+    # zwei um 45° gedrehte Latten an den Enden der Gehrung, verschraubt in die Gehrungsleisten
     r = 1 / math.sqrt(2)
     ex, ey = -r, r                      # Richtung der Gehrung von der Innen- zur Außenecke
     ix, iy = x0 + D, 0.0                # Innenecke
     miter_len = D * math.sqrt(2)
     for tag, a_face, outward in (("Ecke_innen", -POST_W / 2, -1), ("Ecke_aussen", miter_len - POST_W / 2, 1)):
         a_mid = a_face + outward * POST_T / 2
-        ob = board(f"{name}_Seitenteil_{tag}", H_TALL, POST_T, POST_W,
-                   (ix + a_mid * ex, iy + a_mid * ey, H_TALL / 2), mat, posts, along="Z")
+        ob = board(f"{name}_Seitenteil_{tag}", CORNER_POST_H, POST_T, POST_W,
+                   (ix + a_mid * ex, iy + a_mid * ey, CORNER_POST_H / 2), post_mat, posts, along="Z")
         ob.rotation_euler = (0, -math.pi / 2, math.pi / 4)
+        count_post(CORNER_POST_H)
         a_out = a_face + outward * POST_T
         for k, lat in enumerate((-MITER_W / 2, MITER_W / 2)):   # je eine Schraube pro Gehrungsleiste
-            for bi, z in enumerate(tall_zs):
+            for bi, z in enumerate(corner_zs):
+                if z > CORNER_POST_H:   # Boden liegt über dem Lattenende: keine Schraube
+                    continue
                 loc = (ix + a_out * ex + lat * r, iy + a_out * ey + lat * r, z)
                 add_screw(f"{name}_Schraube_{tag}_B{bi + 1}_{k + 1}", loc, math.pi / 4, screws)
-    # gerades Ende von Schenkel B
-    post_x("B_Ende_aussen", yb + POST_W / 2, x0, -1, H_TALL, tall_zs)
-    post_x("B_Ende_innen", yb + POST_W / 2, x0 + D, 1, H_TALL, tall_zs)
+
+    # --- Schenkel A: Felder nach rechts ---
+    prev_zs, prev_h, x = corner_zs, LEG_A_FIRST_POST_H, xm
+    for bi, (tops, end_h) in enumerate(LEG_A_BAYS):
+        coll = new_collection(f"{name}_A_Feld{bi + 1}", root)
+        zs = [build_straight_shelf(f"{name}_A_F{bi + 1}_B{i + 1}", W_DOUBLE, top, (x, 0), 0, mat, coll)
+              for i, top in enumerate(tops)]
+        used["Boden breit"] += len(tops)
+        for back, pos in ((False, "vorn"), (True, "hinten")):
+            post_y(f"A{bi}_{pos}", x, back, prev_h, [(-q, prev_zs), (q, zs)])
+        prev_zs, prev_h, x = zs, end_h, x + W_DOUBLE
+    for back, pos in ((False, "vorn"), (True, "hinten")):
+        post_y(f"A_Ende_{pos}", x - POST_W / 2, back, prev_h, [(-q, prev_zs), (q, prev_zs)])
+
+    # --- Schenkel B: Felder nach vorn ---
+    prev_zs, prev_h, y = corner_zs, LEG_B_FIRST_POST_H, yb
+    for bi, (tops, end_h) in enumerate(LEG_B_BAYS):
+        coll = new_collection(f"{name}_B_Feld{bi + 1}", root)
+        zs = [build_straight_shelf(f"{name}_B_F{bi + 1}_B{i + 1}", W_DOUBLE, top, (x0, y), -math.pi / 2, mat, coll)
+              for i, top in enumerate(tops)]
+        used["Boden breit"] += len(tops)
+        for inner, pos in ((False, "aussen"), (True, "innen")):
+            post_x(f"B{bi}_{pos}", y, inner, prev_h, [(q, prev_zs), (-q, zs)])
+        prev_zs, prev_h, y = zs, end_h, y - W_DOUBLE
+    for inner, pos in ((False, "aussen"), (True, "innen")):
+        post_x(f"B_Ende_{pos}", y + POST_W / 2, inner, prev_h, [(-q, prev_zs), (q, prev_zs)])
+    return used
 
 
 def setup_render(out_png):
@@ -342,7 +445,7 @@ def setup_render(out_png):
     scene.unit_settings.system = "METRIC"
     scene.unit_settings.length_unit = "MILLIMETERS"
 
-    bpy.ops.mesh.primitive_plane_add(size=8, location=(SCENE_W / 2, D / 2, 0))
+    bpy.ops.mesh.primitive_plane_add(size=14, location=(1.5, -0.5, 0))
     floor = bpy.context.active_object
     floor.name = "Boden_Kulisse"
     fmat = bpy.data.materials.new("Kulisse")
@@ -351,12 +454,12 @@ def setup_render(out_png):
     floor.data.materials.append(fmat)
 
     target = bpy.data.objects.new("Kameraziel", None)
-    target.location = (SCENE_W / 2, D / 2, H_TALL * 0.42)
+    target.location = (1.45, -0.45, H_TALL * 0.40)
     scene.collection.objects.link(target)
 
     cam = bpy.data.objects.new("Kamera", bpy.data.cameras.new("Kamera"))
     cam.data.lens = 50
-    cam.location = (SCENE_W / 2 + 2.6, -5.6, 3.0)
+    cam.location = (6.2, -6.6, 4.2)
     scene.collection.objects.link(cam)
     con = cam.constraints.new("TRACK_TO")
     con.target = target
@@ -385,10 +488,12 @@ def setup_render(out_png):
 def main():
     here = os.path.dirname(os.path.abspath(__file__))
     reset_scene()
-    mat = wood_material()
     root = new_collection("Regale_Heavy", bpy.context.scene.collection)
-    build_regal("Einzelregal", 1, 0.0, W, mat, root)
-    build_corner_regal("Eckregal", DOUBLE_X0, mat, root)
+    used = build_corner_regal("Eckregal", 0.0, black_material(), stripe_material(), root)
+    print("STUECKLISTE")
+    for part, n in STOCK.items():
+        print(f"  {part}: {used[part]} von {n} verbaut, {n - used[part]} uebrig")
+        assert used[part] <= n, f"Mehr {part} verbaut als vorhanden"
     setup_render(os.path.join(here, "regal_heavy.png"))
     bpy.ops.wm.save_as_mainfile(filepath=os.path.join(here, "regal_heavy.blend"))
     bpy.ops.render.render(write_still=True)
